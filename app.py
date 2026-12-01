@@ -41,9 +41,12 @@ def load_uploaded_file(name: str, suffix: str, content: bytes) -> pd.DataFrame:
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as handle:
         handle.write(content)
         temp_path = Path(handle.name)
-    if suffix.lower() == ".csv":
-        return load_csv(temp_path)
-    return process_cdf_file(temp_path)
+    try:
+        if suffix.lower() == ".csv":
+            return load_csv(temp_path)
+        return process_cdf_file(temp_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
 
 
 @st.cache_data(show_spinner=False)
@@ -58,9 +61,13 @@ def load_dashboard_data() -> tuple[pd.DataFrame, str]:
         frames = [load_uploaded_file(file.name, Path(file.name).suffix, file.getvalue()) for file in uploaded_files]
         return combine_frames(frames), f"{len(uploaded_files)} uploaded file(s)"
     if data_mode == "Upload files":
-        st.info("Upload one or more CSV/CDF files, or switch to the local combined folder mode.")
+        st.info("Upload one or more CSV/CDF files, or switch to the local combined folder or sample demo mode.")
         st.stop()
-    return load_combined_folder(combined_folder), f"Local CDF folder: {combined_folder}"
+    try:
+        return load_combined_folder(combined_folder), f"Local CDF folder: {combined_folder}"
+    except FileNotFoundError as exc:
+        st.warning(f"{exc} Switch **Input mode** to **Sample demo data** or **Upload files** in the sidebar to continue.")
+        st.stop()
 
 
 raw_data, source_name = load_dashboard_data()
@@ -97,7 +104,16 @@ with st.expander("Loaded CDAWeb fields", expanded=False):
 st.plotly_chart(target_history_chart(cleaned_data, target_column), use_container_width=True)
 
 with st.spinner("Training forecast models..."):
-    results = train_forecast_models(features, model_name=model_name, target_column=target_column)
+    try:
+        results = train_forecast_models(
+            features,
+            model_name=model_name,
+            target_column=target_column,
+            freq=cadence,
+        )
+    except ValueError as exc:
+        st.error(str(exc))
+        st.stop()
 
 st.subheader("Forecasts")
 forecast_columns = st.columns(len(results))

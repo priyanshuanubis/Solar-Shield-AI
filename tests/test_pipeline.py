@@ -7,9 +7,9 @@ from solarshield_ai.data import (
     generate_sample_space_weather_data,
     ordered_numeric_columns,
 )
-from solarshield_ai.modeling import train_forecast_models
+from solarshield_ai.modeling import SUPPORTED_MODELS, train_forecast_models
 from solarshield_ai.pipeline import extract_variables, merge_datasets, rename_variables
-from solarshield_ai.preprocessing import HORIZON_STEPS, build_features, clean_space_weather_data
+from solarshield_ai.preprocessing import HORIZON_STEPS, build_features, clean_space_weather_data, horizon_steps_for_freq
 
 
 def test_sample_pipeline_trains_all_forecast_horizons():
@@ -93,3 +93,28 @@ def test_requested_pipeline_extracts_renames_and_merges_cdf_variables():
         "electron_velocity_gse_y",
         "electron_velocity_gse_z",
     ]
+
+
+def test_horizon_steps_scale_with_cadence():
+    assert horizon_steps_for_freq("5min") == {"30-45 min": 9, "6 hours": 72, "12 hours": 144}
+    assert horizon_steps_for_freq("10min") == {"30-45 min": 4, "6 hours": 36, "12 hours": 72}
+    assert horizon_steps_for_freq("15min") == {"30-45 min": 3, "6 hours": 24, "12 hours": 48}
+
+
+def test_all_supported_models_train_and_reject_unknown_model():
+    raw = generate_sample_space_weather_data(periods=600)
+    cleaned = clean_space_weather_data(raw, freq="15min")
+    features = build_features(cleaned)
+
+    for model_name in SUPPORTED_MODELS:
+        results = train_forecast_models(features, model_name=model_name, freq="15min")
+        assert [result.horizon for result in results] == list(HORIZON_STEPS)
+        assert all(result.model_name == model_name for result in results)
+        assert all(result.prediction > 0 for result in results)
+
+    try:
+        train_forecast_models(features, model_name="UnknownModel", freq="15min")
+    except ValueError as exc:
+        assert "Unsupported model" in str(exc)
+    else:
+        raise AssertionError("train_forecast_models should reject unsupported model names")

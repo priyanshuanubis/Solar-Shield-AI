@@ -16,6 +16,7 @@ from solarshield_ai.data import combine_frames, load_cdf
 
 CDF_VARIABLE_RENAME_MAP = {
     "N_elec": "electron_density",
+    "NcElec": "core_electron_density",
     "U_eGSE_0": "electron_velocity_gse_x",
     "U_eGSE_1": "electron_velocity_gse_y",
     "U_eGSE_2": "electron_velocity_gse_z",
@@ -25,6 +26,9 @@ CDF_VARIABLE_RENAME_MAP = {
     "P_eGSE_0": "electron_pressure_gse_x",
     "P_eGSE_1": "electron_pressure_gse_y",
     "P_eGSE_2": "electron_pressure_gse_z",
+    "P_eGSE_3": "electron_pressure_gse_xy",
+    "P_eGSE_4": "electron_pressure_gse_xz",
+    "P_eGSE_5": "electron_pressure_gse_yz",
     "T_elec": "electron_temperature",
     "TcElec": "core_electron_temperature",
     "W_elec_0": "electron_heat_flux_x",

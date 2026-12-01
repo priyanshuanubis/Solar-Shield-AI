@@ -2,15 +2,34 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from solarshield_ai.data import SAMPLE_REQUIRED_COLUMNS, numeric_columns
+
+HORIZON_TIMEDELTAS = {
+    "30-45 min": pd.Timedelta(minutes=45),
+    "6 hours": pd.Timedelta(hours=6),
+    "12 hours": pd.Timedelta(hours=12),
+}
 
 HORIZON_STEPS = {
     "30-45 min": 9,
     "6 hours": 72,
     "12 hours": 144,
 }
+
+
+def horizon_steps_for_freq(freq: str = "5min") -> dict[str, int]:
+    """Compute forecast horizon step counts matching the resampling cadence."""
+
+    step_delta = pd.Timedelta(freq)
+    if step_delta <= pd.Timedelta(0):
+        raise ValueError(f"Resampling frequency must be positive, got {freq!r}.")
+    return {
+        horizon: max(1, round(target_delta / step_delta))
+        for horizon, target_delta in HORIZON_TIMEDELTAS.items()
+    }
 
 
 def clean_space_weather_data(
@@ -46,12 +65,26 @@ def build_features(frame: pd.DataFrame, target_column: str = "electron_flux") ->
 
     featured = frame.copy()
     source_columns = list(frame.columns)
+    engineered: dict[str, pd.Series] = {}
     for column in source_columns:
+        series = featured[column]
         for lag in (1, 3, 6, 12):
-            featured[f"{column}_lag_{lag}"] = featured[column].shift(lag)
+            engineered[f"{column}_lag_{lag}"] = series.shift(lag)
+        for diff_step in (1, 6, 12):
+            engineered[f"{column}_diff_{diff_step}"] = series.diff(diff_step)
         for window in (3, 12, 36):
-            featured[f"{column}_roll_mean_{window}"] = featured[column].rolling(window).mean()
-            featured[f"{column}_roll_std_{window}"] = featured[column].rolling(window).std()
+            engineered[f"{column}_roll_mean_{window}"] = series.rolling(window).mean()
+            engineered[f"{column}_roll_std_{window}"] = series.rolling(window).std()
+        engineered[f"{column}_ewm_12"] = series.ewm(span=12, adjust=False).mean()
+        engineered[f"{column}_ewm_36"] = series.ewm(span=36, adjust=False).mean()
+
+    if isinstance(featured.index, pd.DatetimeIndex):
+        hour_of_day = featured.index.hour + featured.index.minute / 60.0
+        angle = 2.0 * np.pi * hour_of_day / 24.0
+        engineered["hour_sin"] = pd.Series(np.sin(angle), index=featured.index)
+        engineered["hour_cos"] = pd.Series(np.cos(angle), index=featured.index)
+
+    featured = pd.concat([featured, pd.DataFrame(engineered, index=featured.index)], axis=1)
 
     if {"imf_bz", "solar_wind_speed"}.issubset(featured.columns):
         featured["southward_imf"] = featured["imf_bz"].clip(upper=0).abs()
@@ -78,6 +111,10 @@ def build_features(frame: pd.DataFrame, target_column: str = "electron_flux") ->
         ["electron_pressure_gse_x", "electron_pressure_gse_y", "electron_pressure_gse_z"],
         "pressure_vector_magnitude",
     )
+    if "wind_speed_magnitude" in featured.columns:
+        density_col = "N_elec" if "N_elec" in featured.columns else ("electron_density" if "electron_density" in featured.columns else None)
+        if density_col is not None:
+            featured["electron_dynamic_pressure_proxy"] = featured[density_col] * featured["wind_speed_magnitude"] ** 2
 
     return featured.dropna()
 
